@@ -32,6 +32,14 @@ This document establishes priority for the following innovations, all of which *
 | **Jan 19, 2026** | GitHub publication | [github.com/Scottcjn/ram-coffers](https://github.com/Scottcjn/ram-coffers) |
 | **Jan 20, 2026** | Neuromorphic coffers | This implementation |
 
+> **Correction (2026-12-16):** this project used to credit "DCBT resident prefetch"
+> for the step from 84.62 to 147.54 t/s. That explanation was wrong. POWER has no
+> "resident" `dcbt` hint (TH=0x10 is the *transient* hint), and the macros meant to use
+> it were malformed. `dcbt` only asks for a line to be loaded early; it cannot keep it
+> in cache. The 147.54 t/s is the figure recorded in December 2025. We have not
+> re-measured it since, and do not yet know what produced the gain.
+> The dates and evidence in the table are unchanged.
+
 ### Video Evidence (CRITICAL)
 
 **YouTube Upload: December 17, 2025**

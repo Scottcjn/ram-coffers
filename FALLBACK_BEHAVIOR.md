@@ -56,8 +56,8 @@ The following code is POWER8-specific and has fallbacks:
 
 | Feature | Location | POWER8 Behavior | Non-POWER8 Fallback |
 |---------|----------|-----------------|---------------------|
-| **DCBT Prefetch** | `ggml-ram-coffers.h:127-132` | `dcbt` instruction for L2/L3 residency | No-op: `(void)(addr)` — compiled out |
-| **DCBT Stream** | `ggml-ram-coffers.h:128-129` | `dcbt 0,reg,stream_id` for streaming | No-op: `(void)(addr)` and `(void)0` |
+| **DCBT Prefetch** | `ggml-ram-coffers.h:127-132` | `dcbt` prefetch hint | No-op: `(void)(addr)` — compiled out |
+| **DCBT Stream** | `ggml-ram-coffers.h:128-129` | Same as DCBT Prefetch (start); no-op (stop) | No-op: `(void)(addr)` and `(void)0` |
 | **Vec_perm Attention** | `ggml-topk-collapse-vsx.h` | `vec_perm` for non-bijunctive collapse | Scalar fallback (not in these headers) |
 | **Dot Product** | `ggml-ram-coffers.h:191-204` | Altivec `vec_ld` + `vec_madd` SIMD | Scalar loop: `sum += a[d] * b[d]` |
 
@@ -86,7 +86,7 @@ All POWER8-specific code is guarded by preprocessor macros:
 
 ### What's Missing on x86/ARM
 
-- ❌ **DCBT hardware prefetch**: No L2/L3 residency hints → higher cache miss rate
+- ❌ **DCBT hardware prefetch**: No `dcbt` hints (effect not measured)
 - ❌ **Altivec SIMD**: Dot product uses scalar code → 4x slower (no vectorization)
 - ❌ **Vec_perm attention**: Non-bijunctive collapse uses scalar fallback
 - ❌ **NUMA locality**: Memory is allocated on default node, no interleave

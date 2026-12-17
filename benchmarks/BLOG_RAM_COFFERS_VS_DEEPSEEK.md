@@ -119,9 +119,16 @@ No competing work integrates external sensors.
 
 ### 10. Layer-Ahead DCBT Prefetch
 
-POWER8's `dcbt` (Data Cache Block Touch) instruction with TH=0x10 marks cache lines as **resident** -- they stay in L2/L3 rather than being evicted. RAM Coffers prefetches the next layer's weights while computing the current layer.
+POWER8's `dcbt` (Data Cache Block Touch) instruction asks for a cache line to be loaded early. RAM Coffers has code to prefetch the next layer's weights while computing the current layer. We have no measurement of what this contributes on its own.
 
-This single optimization provided a 1.74x speedup (84.62 -> 147.54 t/s). Engram specifies no cache management strategy.
+> **Correction (2026-12-16):** this project used to credit "DCBT resident prefetch"
+> for the step from 84.62 to 147.54 t/s. That explanation was wrong. POWER has no
+> "resident" `dcbt` hint (TH=0x10 is the *transient* hint), and the macros meant to use
+> it were malformed. `dcbt` only asks for a line to be loaded early; it cannot keep it
+> in cache. The 147.54 t/s is the figure recorded in December 2025. We have not
+> re-measured it since, and do not yet know what produced the gain.
+
+Engram specifies no cache management strategy.
 
 ### 11. Cross-Region Activation Tracking
 
@@ -161,7 +168,7 @@ RAM Coffers maintains temporal ordering of memory traces across NUMA nodes, enab
 | Stock (scalar) | 16.74 | 1.0x |
 | VSX vectorized | 66.49 | 3.97x |
 | 64-thread optimal | 84.62 | 5.05x |
-| **PSE + DCBT Resident** | **147.54** | **8.81x** |
+| **Later PSE build (Dec 2025)** | **147.54** | **8.81x** |
 
 ### Model Performance
 

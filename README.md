@@ -66,7 +66,7 @@ Key innovations include:
 
 3. **Non-Bijunctive Pruning**: Selective path collapse before full weight fetch, reducing memory bandwidth requirements
 
-4. **DCBT Resident Prefetch**: PowerPC data cache block touch hints for L2/L3 residency, achieving 147+ tokens/second on POWER8
+4. **DCBT Prefetch**: PowerPC data cache block touch hints that ask for weights to be loaded early (not credited with a measured speedup, see [the correction](#performance-results))
 
 ## Benchmark hardware: two configurations
 
@@ -370,6 +370,13 @@ On IBM POWER8 S824 with TinyLlama 1.1B Q4_K:
 
 **8.81x speedup** over stock on "obsolete" hardware.
 
+> **Correction (2026-12-16):** this project used to credit "DCBT resident prefetch"
+> for the step from 84.62 to 147.54 t/s. That explanation was wrong. POWER has no
+> "resident" `dcbt` hint (TH=0x10 is the *transient* hint), and the macros meant to use
+> it were malformed. `dcbt` only asks for a line to be loaded early; it cannot keep it
+> in cache. The 147.54 t/s is the figure recorded in December 2025. We have not
+> re-measured it since, and do not yet know what produced the gain.
+
 ### Reproducing the 147.54 t/s POWER8 Claim
 
 Full detail (measured numbers vs. reproduction template, hardware
@@ -657,8 +664,8 @@ Defined as macros in `ggml-ram-coffers.h` (lines 103–111):
 ```c
 #if defined(__powerpc64__) || defined(__powerpc__)
 #define DCBT_PREFETCH(addr)      __asm__ __volatile__("dcbt 0,%0" : : "r"(addr))
-#define DCBT_STREAM_START(...)   __asm__ __volatile__("dcbt 0,%0,%1" : : …)
-#define DCBT_STREAM_STOP(id)     __asm__ __volatile__("dcbt 0,0,%0" : : …)
+#define DCBT_STREAM_START(...)   DCBT_PREFETCH(addr)   // ordinary prefetch, starts no stream
+#define DCBT_STREAM_STOP(id)     (void)0
 #else
 #define DCBT_PREFETCH(addr)      (void)(addr)
 #define DCBT_STREAM_START(...)   (void)(addr)
@@ -816,8 +823,8 @@ The same POWER8 S824 that hits 147 t/s with RAM Coffers also mines RTC via Proof
 
 | Architecture | Platform | NUMA Support | Prefetch (`dcbt`) | SIMD Acceleration |
 |---|---|---|---|---|
-| **POWER8 Multi-Node** | Linux (ppc64le) | Native 4-Node `mbind` | Native `dcbt` Streams | AltiVec / VSX |
-| **POWER8 Single-Node** | Linux (ppc64le) | Node 0 Fallback | Native `dcbt` Streams | AltiVec / VSX |
+| **POWER8 Multi-Node** | Linux (ppc64le) | Native 4-Node `mbind` | Native `dcbt` | AltiVec / VSX |
+| **POWER8 Single-Node** | Linux (ppc64le) | Node 0 Fallback | Native `dcbt` | AltiVec / VSX |
 | **x86_64** | Linux (needs `libnuma`; `ggml-ram-coffer.h` and `ggml-coffer-mmap.h` include `<numa.h>` unconditionally) | `mbind` if libnuma reports NUMA, else anonymous `mmap` fallback | No-Op (`(void)`) | Scalar C Loop (AES-NI collapse lives in `x86-64/`) |
 | **aarch64** | Linux (needs `libnuma`, same caveat) | `mbind` if libnuma reports NUMA, else anonymous `mmap` fallback | No-Op (`(void)`) | Scalar C Loop |
 | **Apple Silicon** | macOS via the separate `apple-silicon/` port (root coffer headers except `ggml-ram-coffers.h` fail without libnuma) | Cache-tier banking | No-Op (`(void)`) | NEON + ARM AES |

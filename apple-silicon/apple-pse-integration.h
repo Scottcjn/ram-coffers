@@ -332,7 +332,7 @@ static inline int pse_apple_has_coffers(void) { return g_pse_apple.use_coffers &
  * │ Threshold mask  │ vec_cmpgt+sel    │ vcgtq+vbslq      │
  * │ Fused mul-add   │ vec_madd         │ vfmaq_f32        │
  * │ Entropy source  │ mftb timebase    │ cntvct_el0       │
- * │ Prefetch        │ dcbt resident    │ prfm PLDL1KEEP   │
+ * │ Prefetch        │ dcbt             │ prfm PLDL1KEEP   │
  * │ Cache line      │ 128 bytes        │ 128 bytes (same!)│
  * │ Weight banking  │ NUMA 4-node      │ Cache-tier 4-lvl │
  * │ Vector width    │ 128-bit VSX      │ 128-bit NEON     │

@@ -102,29 +102,29 @@ static int g_coffers_initialized = 0;
 
 #if defined(__powerpc64__) || defined(__powerpc__)
 #define DCBT_PREFETCH(addr) __asm__ __volatile__("dcbt 0,%0" : : "r"(addr))
-#define DCBT_STREAM_START(addr, id) __asm__ __volatile__("dcbt 0,%0,%1" : : "r"(addr), "i"(id))
-#define DCBT_STREAM_STOP(id) __asm__ __volatile__("dcbt 0,0,%0" : : "i"(id | 0x10))
+#define DCBT_STREAM_START(addr, id) DCBT_PREFETCH(addr)  /* ordinary prefetch, starts no stream */
+#define DCBT_STREAM_STOP(id) (void)0  /* was a stray hint on the address in r0 */
 #else
 #define DCBT_PREFETCH(addr) (void)(addr)
 #define DCBT_STREAM_START(addr, id) (void)(addr)
 #define DCBT_STREAM_STOP(id) (void)0
 #endif
 
-/* Prefetch entire region to L2/L3 */
+/* Touch one cache line in eight of a region. Only a hint: nothing is kept resident. */
 static inline void dcbt_resident(const void* addr, size_t size) {
     const size_t cache_line = 128;  /* POWER8 cache line */
     const char* p = (const char*)addr;
     const char* end = p + size;
 
-    /* Start prefetch stream */
+    /* Touch the first line */
     DCBT_STREAM_START(p, 0);
 
     while (p < end) {
         DCBT_PREFETCH(p);
-        p += cache_line * 8;  /* Skip ahead for stream */
+        p += cache_line * 8;  /* one line in eight */
     }
 
-    /* Stop stream */
+    /* No-op, kept for source compatibility */
     DCBT_STREAM_STOP(0);
 }
 
@@ -176,7 +176,7 @@ static inline void layer_prefetch_ahead(int layer_id) {
                                 (next_layer * g_prefetch_state.layer_size);
         size_t prefetch_size = g_prefetch_state.layer_size;
 
-        /* Use stream 1 for look-ahead (stream 0 may be in use) */
+        /* Touch the first line of the next layer */
         DCBT_STREAM_START(next_addr, 1);
 
         const size_t cache_line = 128;

@@ -36,7 +36,7 @@ Video evidence at [https://youtu.be/T_o39s7r0iE](https://youtu.be/T_o39s7r0iE) s
 | NUMA topology awareness | 4-node explicit mapping with per-node bandwidth profiling | Not addressed | **RAM Coffers** |
 | Cognitive routing | Brain hemisphere to NUMA node (Brodmann areas BA9-BA46) | Domain-based only | **RAM Coffers** |
 | Weight distribution | Resonance-routed across NUMA banks via cosine similarity | Static/dynamic separation | **RAM Coffers** |
-| O(1) lookup | mmap + DCBT resident prefetch | Claimed | Tie |
+| O(1) lookup | mmap + DCBT prefetch hints | Claimed | Tie |
 | Memory capacity tested | **512 GB** DDR3 across 2 NUMA nodes (IBM POWER8 S824) | GPU VRAM (typically 24-80 GB) | **RAM Coffers** |
 | Number of NUMA nodes supported | 4 (extensible) | 0 | **RAM Coffers** |
 
@@ -75,7 +75,7 @@ Video evidence at [https://youtu.be/T_o39s7r0iE](https://youtu.be/T_o39s7r0iE) s
 | Primary platform | IBM POWER8 S824 (16c/128t, 512GB RAM) | Consumer/datacenter GPU | Different |
 | Architecture generality | POWER8 (VSX) + Apple Silicon (NEON) + x86 (AVX) | GPU only | **RAM Coffers** |
 | External sensors | EMF, circadian modulation | None | **RAM Coffers** |
-| Layer-ahead prefetch | DCBT pipeline prefetch (TH=0x10 resident) | None specified | **RAM Coffers** |
+| Layer-ahead prefetch | DCBT pipeline prefetch (hint only) | None specified | **RAM Coffers** |
 | GPU offload | Optional via 40GbE RPC to V100 | GPU-native | Different |
 
 ### 2.6 Summary Score
@@ -109,12 +109,19 @@ Hardware: IBM POWER8 S824, 16 cores / 128 threads, 512 GB DDR3, no GPU.
 | Stock llama.cpp (scalar) | 16.74 | 1.0x |
 | POWER8 VSX (no PSE) | 66.49 | 3.97x |
 | 64 threads optimal | 84.62 | 5.05x |
-| **PSE + Full DCBT Resident Prefetch** | **147.54** | **8.81x** |
+| **Later PSE build (Dec 2025)** | **147.54** | **8.81x** |
 
-The 8.81x speedup comes from three components working together:
+The 8.81x was recorded in three steps:
 1. **VSX vectorization** (3.97x): AltiVec/VSX SIMD on POWER8
 2. **Thread optimization** (1.27x): 64 threads, not 128 (SMT8 contention at full saturation)
-3. **DCBT resident prefetch** (1.74x): Keeping weight tensors HOT in L2/L3 cache
+3. **A later build** (1.74x): cause not established
+
+> **Correction (2026-12-16):** this project used to credit "DCBT resident prefetch"
+> for the step from 84.62 to 147.54 t/s. That explanation was wrong. POWER has no
+> "resident" `dcbt` hint (TH=0x10 is the *transient* hint), and the macros meant to use
+> it were malformed. `dcbt` only asks for a line to be loaded early; it cannot keep it
+> in cache. The 147.54 t/s is the figure recorded in December 2025. We have not
+> re-measured it since, and do not yet know what produced the gain.
 
 ### 3.3 Thread Scaling (TinyLlama 1.1B Q4_K)
 

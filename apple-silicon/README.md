@@ -10,7 +10,7 @@ Port of the POWER8 Proto-Sentient Engine to Apple M-series chips.
 | `vec_perm` (dual) | `vqtbl2q_u8` | 1 | Dual-source 32→16 byte permute |
 | `vcipher` | `vaeseq_u8` + `vaesmcq_u8` | 2 | AES round (entropy diffusion) — **NOT bit-identical to `vcipher`, see below** |
 | `mftb` | `cntvct_el0` | 1 | Hardware entropy counter |
-| `dcbt` resident | `prfm PLDL1KEEP` | 1 | Cache-line prefetch |
+| `dcbt` | `prfm PLDL1KEEP` | 1 | Cache-line prefetch |
 | NUMA coffers | Cache-tier coffers | — | L1/L2/SLC/DRAM weight banking |
 
 ## Key Insight

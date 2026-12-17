@@ -24,7 +24,7 @@ RAM Coffers maps LLM model knowledge into memory "coffers" placed near specific 
 - IBM POWER8 S824: The reference platform reported at 147+ tokens per second with TinyLlama 1.1B Q4_K.
 - NUMA coffers: Memory banks organized by capacity, locality, and knowledge domain.
 - Resonance routing: Query-to-coffer selection through domain signature matching.
-- DCBT, VSX, and vcipher: POWER8 primitives used for cache residency, vector collapse, and AES-inspired attention prefiltering.
+- DCBT, VSX, and vcipher: POWER8 primitives used for cache prefetch hints, vector collapse, and AES-inspired attention prefiltering.
 - Apple Silicon PSE: Architecture-general port using NEON, AES, cache-tier coffers, and unified memory.
 - BCOS: Beacon Certified Open Source review and trust context for the repository.
 

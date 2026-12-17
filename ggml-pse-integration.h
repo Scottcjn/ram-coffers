@@ -28,7 +28,7 @@
 #include "pse-entropy-burst.h"
 #include "ggml-ram-coffers.h"
 #include "ggml-dcbt-resident.h"
-#include "ggml-sparse-softmax.h"  /* Skip-before-softmax pruning */  /* L2/L3 resident prefetch - THE 147 t/s enabler! */
+#include "ggml-sparse-softmax.h"  /* Skip-before-softmax pruning */
 
 /* PowerLISP Symbolic Integration (NEW!) */
 #include "ggml-pse-symbolic-gate.h"
@@ -219,7 +219,7 @@ static inline void pse_print_startup_banner(void) {
     fprintf(stderr, "────────────────────────────────────────────────────────────────\n");
     fprintf(stderr, "   - Hebbian vcipher collapse: ACTIVE (ISA 2.07 hw crypto)\n");
     fprintf(stderr, "   - NUMA neuromorphic coffers: ACTIVE\n");
-    fprintf(stderr, "   - L3 resident prefetch: ACTIVE (dcbt)\n");
+    fprintf(stderr, "   - Cache prefetch helpers (dcbt): included\n");
     fprintf(stderr, "   - IBM MASS vsexp/vstanh: ACTIVE\n");
     if (g_pse_global.powerlisp_enabled) {
         fprintf(stderr, "   - PowerLISP Symbolic Layer: ACTIVE\n");

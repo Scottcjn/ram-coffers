@@ -118,9 +118,16 @@ TinyLlama 1.1B Q4_K):
 | + RAM Coffers + DCBT | **147.54** | **8.81x** |
 
 Per `benchmarks/BENCHMARK_REPORT.md` §3.2, the 8.81x is attributed to three
-stacked effects: VSX vectorization (3.97x), thread-count tuning to 64 threads
-instead of 128 (1.27x further), and DCBT resident prefetch keeping weight
-tensors hot in L2/L3 (1.74x further).
+stacked steps: VSX vectorization (3.97x), thread-count tuning to 64 threads
+instead of 128 (1.27x further), and a later build (1.74x further) whose cause is
+not established.
+
+> **Correction (2026-12-16):** this project used to credit "DCBT resident prefetch"
+> for the step from 84.62 to 147.54 t/s. That explanation was wrong. POWER has no
+> "resident" `dcbt` hint (TH=0x10 is the *transient* hint), and the macros meant to use
+> it were malformed. `dcbt` only asks for a line to be loaded early; it cannot keep it
+> in cache. The 147.54 t/s is the figure recorded in December 2025. We have not
+> re-measured it since, and do not yet know what produced the gain.
 
 Decode throughput (`tg32`) for the same model, per
 `benchmarks/BENCHMARK_REPORT.md` §3.1: **18.88 t/s**. This is reported
@@ -139,8 +146,8 @@ with, decode throughput.
 | 128 | 65.83 | 0.51 |
 
 Note this table's 64-thread pp128 figure (84.62) matches the "PSE vec_perm
-Collapse" row above, i.e. this table isolates thread scaling before DCBT
-resident prefetch is added. The documented reason 64 beats 128: POWER8 SMT8
+Collapse" row above, i.e. this table isolates thread scaling before the
+later 147.54 t/s build. The documented reason 64 beats 128: POWER8 SMT8
 cache contention past 64 threads.
 
 ### DeepSeek-Coder 33B (MEASURED, from `benchmarks/BENCHMARK_REPORT.md` §3.1)
@@ -158,7 +165,7 @@ stock-to-147.54 chain):
 |-------|----------------|--------------|---------|
 | TinyLlama 1.1B Q4 | 84 t/s | 147 t/s | 1.75x |
 
-This is internally consistent with the 1.74x DCBT contribution above (84.62 to
+This is internally consistent with the 1.74x step above (84.62 to
 147.54 is a 1.74x step); the two documents are describing the same step with
 independently rounded numbers, not conflicting results.
 

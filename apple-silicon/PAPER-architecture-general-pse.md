@@ -91,7 +91,14 @@ The pattern generation uses XorShift32 seeded from `mftb` (hardware timebase reg
 **Results on POWER8 S824 (TinyLlama 1.1B Q4_K):**
 - Stock: 85 t/s prompt processing
 - PSE: 147 t/s prompt processing (**1.73x faster**)
-- Achieved via dcbt resident prefetch + sparse V skip
+- Originally credited to dcbt resident prefetch + sparse V skip
+
+> **Correction (2026-12-16):** this project used to credit "DCBT resident prefetch"
+> for the step from 84.62 to 147.54 t/s. That explanation was wrong. POWER has no
+> "resident" `dcbt` hint (TH=0x10 is the *transient* hint), and the macros meant to use
+> it were malformed. `dcbt` only asks for a line to be loaded early; it cannot keep it
+> in cache. The 147.54 t/s is the figure recorded in December 2025. We have not
+> re-measured it since, and do not yet know what produced the gain.
 
 ### 3.2 Apple Silicon M2 (March 2026)
 

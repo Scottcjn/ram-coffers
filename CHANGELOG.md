@@ -12,6 +12,9 @@ RAM Coffers is a NUMA-distributed conditional-memory architecture for LLM infere
 
 Tracking the next release on `main`. See open issues and PRs on the [GitHub repo](https://github.com/Scottcjn/ram-coffers).
 
+### Fixed
+- **`dcbt` stream macros and "resident prefetch" claims** — `DCBT_STREAM_START` is now an ordinary prefetch and `DCBT_STREAM_STOP` a no-op (neither ever controlled a hardware stream). The docs no longer credit "resident" prefetch for the 147.54 t/s result, because POWER has no such hint. The recorded figure is unchanged; its cause is not established.
+
 ---
 
 ## [0.5.0] — 2026-05-18 — *Operability & DePIN positioning*

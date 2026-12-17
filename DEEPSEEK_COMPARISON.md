@@ -217,7 +217,7 @@ static inline void layer_prefetch_ahead(int layer_id) {
 }
 ```
 
-Result: 147.54 t/s on POWER8 (vs 16.74 t/s stock).
+Recorded on POWER8 in December 2025: 147.54 t/s (vs 16.74 t/s stock). We have not shown that this prefetch is what produced it; see the correction in [BENCHMARK.md](BENCHMARK.md).
 
 ---
 
