@@ -606,6 +606,7 @@ GNU AGPL v3.0 - see [LICENSE](LICENSE) for the full terms.
 
 - GitHub: [Scottcjn](https://github.com/Scottcjn)
 - X/Twitter: @RustchainPOA
+- YouTube: [Elyan Labs](https://www.youtube.com/@SophiaElyalabs)
 
 ## Quick Start (Code Reading)
 
