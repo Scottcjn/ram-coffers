@@ -8,8 +8,8 @@ claim.
 DeepSeek V4 Pro is **802 GiB** — 1,599 B parameters (1,573 B excluding the MTP
 head), but MXFP4 experts and FP8 everywhere else come to 0.54 bytes each. The
 largest console in this family has 16 GB of RAM, of which about 13 GB is
-reachable, so the model needs ~62 consoles just to be *stored* and 73 once each
-shelf host also has to hold its layers' hot blocks and cache.
+reachable, so the model needs ~62 consoles just to be *stored* and **83** once
+each shelf host also has to hold its layers' hot blocks and cache in RAM.
 
 What makes this tractable rather than absurd is that MoE decode touches almost
 none of it:
@@ -27,8 +27,15 @@ none of it:
 with an address, and that is precisely what a stack of consoles is good for.
 
 V4 Flash is the same architecture at a fifth of the scale — 148 GiB, 43 layers,
-256 experts — and its floor is **20 PS5s**, which is the first point in this
-family where the fleet is a shelf rather than a rack.
+256 experts. Its RAM-only **first fit** is **20 PS5s**, which is the first point
+in this family where the fleet is a shelf rather than a rack. The current
+placement pass is not monotone, though: 21 PS5s is rejected, and 22 is
+the **stable floor** (the first size after which every fleet through 120 is
+accepted). V3 has the same wrinkle one shelf-size up: 62 and 63 fit, 64 does
+not, and 65 is the stable floor. A larger fleet failing after a smaller one fit
+is a planner artifact, not extra physical memory demand. Throughout this
+document, "floor" means an all-PS5 fleet at 8k context with `--no-ssd`; where
+the two differ, both first-fit and stable figures are given.
 
 ## The four decisions
 
@@ -129,6 +136,40 @@ built from many small consoles: 300 Series S units would be 14 shelves and the
 hops start to matter. It is also the reason the eventual PS6 answer is *fewer,
 larger* nodes rather than more of these.
 
+## What V4.1 changes
+
+V4.1-Flash is a different architecture, and the split moves again rather than
+just rescaling.
+
+- **The KV cache concentrates.** V4 spread a compressed stream over every
+  layer's host; CSA2 keeps a handful of shared pools — four main-KV streams
+  and eight indexer streams, all FP4 at `m=2` — so the only hosts whose cache
+  grows are the ones owning a source layer (2, 8, 14, 20 for main KV, plus 24,
+  28, 32, 36 for the decoder's index). Every other shelf host carries its
+  sliding-window state and nothing more: a decoder-stage host is suddenly a
+  far easier placement. The whole model's growing cache is 864 B/token
+  derived against the card's ~890, a quarter of V4-Flash's, and the decoder's
+  Reindex scans are capped at a 2048-block candidate pool regardless of
+  context length.
+- **Engram goes straight to NVMe.** Two ~98 B-parameter tables live at layers
+  1 and 14, hash-addressed and read a few kilobytes per token — the Engram
+  design's point is that deterministic addressing tolerates host memory, and
+  here that means the owning stage host's SSD. At ~92 GiB each the row stores
+  would crowd out several consoles' worth of RAM for a lookup that never needs
+  it; only the small fusion projection (read every token) takes stage-host
+  RAM. Under `--no-ssd` the row stores shard across fleet RAM instead — hash
+  addressing means any unit can hold any slice, at the price of a network
+  gather on every lookup.
+- **Draft blocks are a different MoE.** The three DSpark blocks place like
+  layers but route to 128 experts at top-3 with a Markov-rank projection; the
+  planner sizes their hot and cold sides by the draft config, not the
+  backbone's 384/top-6.
+
+The RAM-only floor drops from 83 PS5s (V4 Pro, first fit and stable alike) to
+**43 / 43** — the ~183 GiB of Engram rows shard across fleet RAM when no drives
+are allowed — and to **24 / 24** with the SSD tier on, one more than V4 Pro's
+23.
+
 ## Why the planner warns instead of refusing
 
 A slow plan is still a plan. Warnings cover: assumed model configuration,
@@ -151,7 +192,7 @@ context).
 ## Status of every number here
 
 **Measured on the x86-64 build host** (not a console): CPU kernel 67 GFLOP/s /
-134 GB/s effective; SPIR-V compiles and passes `spirv-val`; 159 Python tests
+134 GB/s effective; SPIR-V compiles and passes `spirv-val`; 254 Python tests
 pass.
 
 **Estimated**: all console throughput. Datasheet bandwidth, derated, plus hop
