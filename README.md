@@ -279,15 +279,19 @@ keeps only the `ceil(ρ·d)` slices of the shared axis with the largest activati
 column norms, `‖A[:, j]‖₂`. Training-free, weight-preserving, deterministic, and
 re-decided per input, layer, head and decode step.
 
-It fits coffers because reducing the contraction axis reduces *rows of the weight
-matrix*: `X[:, I] W[I, :]` reads only `ρ` of a bank, so the FLOP saving lands as
-a bandwidth and page-residency saving. Unlike `ggml-topk-collapse-vsx.h`, which
-prunes attention scores after `QKᵀ` is paid for, RMM shrinks the multiply itself
-— the head dimension inside `QKᵀ` and optionally the token axis inside `PV`.
+It fits coffers in the block-GEMM form because reducing the contraction axis
+reduces *rows of the weight matrix*: `X[:, I] W[I, :]` reads only `ρ` of a
+row-sliced bank, so the FLOP saving can land as a bandwidth and page-residency
+saving. The row-major decode GEMV is different: reduction drops scattered
+columns inside every row, so it is an arithmetic reduction rather than a
+bandwidth claim unless the weight layout is reorganised. Unlike
+`ggml-topk-collapse-vsx.h`, which prunes attention scores after `QKᵀ` is paid
+for, RMM shrinks the multiply itself — the head dimension inside `QKᵀ` and
+optionally the token axis inside `PV`.
 
 ```bash
-make         # scalar path + self-tests/benchmark
-make power8  # VSX path (-mcpu=power8 -maltivec -mvsx)
+make         # scalar path + self-tests/timing diagnostic
+make power8  # VSX-capable paths (-mcpu=power8 -maltivec -mvsx)
 ```
 
 `ρ = 1` is bit-identical to the dense kernel. See [`docs/RMM.md`](docs/RMM.md)

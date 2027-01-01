@@ -7,8 +7,8 @@
  *     (Section 6.1), which is the whole reason for scoring;
  *   - rho = 1 is the dense product bit-for-bit, so reduction cannot perturb
  *     exact mode when it is switched off;
- *   - the MAC accounting matches the requested retention ratio, and the
- *     saving shows up on the clock.
+ *   - the MAC accounting matches the requested retention ratio, with a
+ *     host-local GEMV timing printed only as a diagnostic.
  */
 
 #include "../ggml-rmm.h"
@@ -201,6 +201,124 @@ static void test_dense_equivalence(void)
     free(x);
     free(y);
     free(ref);
+}
+
+/* NaN activations make reduced TopK undefined. The regression this guards is
+ * subtle: a previous larger call leaves valid-looking indices in the shared
+ * workspace, so ignoring a short selection count can read beyond the current
+ * activation row instead of merely producing a wrong value. */
+static void test_nan_activation_rejected(void)
+{
+    const int rows = 8;
+    const int d_small = 16;
+    const int d_large = 64;
+    float *W = malloc(sizeof(float) * (size_t)rows * d_large);
+    float *x_large = malloc(sizeof(float) * d_large);
+    float *x_small = malloc(sizeof(float) * d_small);
+    float *y = malloc(sizeof(float) * rows);
+    rmm_config_t cfg = rmm_config_default();
+    rmm_workspace_t ws;
+
+    for (int i = 0; i < rows * d_large; ++i) {
+        W[i] = 0.001f * (float)(i % 13);
+    }
+    for (int j = 0; j < d_large; ++j) {
+        x_large[j] = 0.01f * (float)(j + 1);
+    }
+    for (int j = 0; j < d_small; ++j) {
+        x_small[j] = 0.01f * (float)(j + 1);
+    }
+    x_small[3] = NAN;
+
+    rmm_workspace_init(&ws, d_large, 0, 0);
+    cfg.rho_d = 0.5f;
+    cfg.min_keep = 1;
+
+    check("finite larger GEMV populates the shared selection",
+          rmm_project_gemv(x_large, d_large, W, rows, y, &cfg, &ws) ==
+              d_large / 2);
+
+    for (int m = 0; m < rows; ++m) {
+        y[m] = 777.0f;
+    }
+    check("NaN activation rejects reduced GEMV selection",
+          rmm_project_gemv(x_small, d_small, W, rows, y, &cfg, &ws) == -2);
+    int untouched = 1;
+    for (int m = 0; m < rows; ++m) {
+        if (y[m] != 777.0f) {
+            untouched = 0;
+        }
+    }
+    check("rejected GEMV leaves the output untouched", untouched);
+
+    /* The same contract applies to the block-projection caller. */
+    const int L = 2;
+    const int dout = 4;
+    float *Xp = malloc(sizeof(float) * (size_t)L * d_small);
+    float *Wp = malloc(sizeof(float) * (size_t)d_small * dout);
+    float *Y = malloc(sizeof(float) * (size_t)L * dout);
+    for (int i = 0; i < L * d_small; ++i) {
+        Xp[i] = 0.01f * (float)(i + 1);
+    }
+    Xp[2] = NAN;
+    for (int i = 0; i < d_small * dout; ++i) {
+        Wp[i] = 0.001f * (float)(i % 17);
+    }
+    for (int i = 0; i < L * dout; ++i) {
+        Y[i] = 555.0f;
+    }
+    check("NaN activations reject reduced block projection",
+          rmm_project(Xp, L, d_small, Wp, dout, Y, &cfg, &ws) == -2);
+    untouched = 1;
+    for (int i = 0; i < L * dout; ++i) {
+        if (Y[i] != 555.0f) {
+            untouched = 0;
+        }
+    }
+    check("rejected projection leaves the output untouched", untouched);
+
+    /* And to attention's feature-axis selection. */
+    const int Lq = 2;
+    const int Lk = 2;
+    const int dh = 16;
+    float *Q = calloc((size_t)Lq * dh, sizeof(float));
+    float *K = calloc((size_t)Lk * dh, sizeof(float));
+    float *V = calloc((size_t)Lk * dh, sizeof(float));
+    float *out = malloc(sizeof(float) * (size_t)Lq * dh);
+    rmm_workspace_t attn_ws;
+    for (int i = 0; i < Lq * dh; ++i) {
+        Q[i] = 0.01f * (float)(i + 1);
+        out[i] = 444.0f;
+    }
+    for (int i = 0; i < Lk * dh; ++i) {
+        K[i] = 0.01f * (float)(i + 1);
+        V[i] = 0.001f * (float)(i + 1);
+    }
+    Q[5] = NAN;
+    rmm_workspace_init(&attn_ws, dh, Lk, (size_t)Lq * Lk);
+    check("NaN activations reject reduced attention selection",
+          rmm_attention(out, Q, K, V, Lq, Lk, dh, 1, &cfg, &attn_ws) == -2);
+    untouched = 1;
+    for (int i = 0; i < Lq * dh; ++i) {
+        if (out[i] != 444.0f) {
+            untouched = 0;
+        }
+    }
+    check("rejected attention leaves the output untouched", untouched);
+
+    rmm_workspace_free(&attn_ws);
+    free(Q);
+    free(K);
+    free(V);
+    free(out);
+    free(Xp);
+    free(Wp);
+    free(Y);
+    rmm_workspace_free(&ws);
+    free(W);
+    free(x_large);
+    free(x_small);
+    free(y);
 }
 
 /* Proposition 1: ||AB - A[:,I] B[I,:]||_F <= sum_{j not in I} ||A[:,j]||_2
@@ -397,8 +515,8 @@ static void test_attention(void)
     cfg.rho_t = 1.0f;
     check("attention at rho = 1 is accepted",
           rmm_attention(out, Q, K, V, Lq, Lk, dh, 1, &cfg, &ws) == dh);
-    check("attention at rho = 1 reproduces dense attention",
-          frobenius_diff(out, ref, (size_t)Lq * dh) < 1e-4);
+    check("attention at rho = 1 reproduces dense attention bit-for-bit",
+          memcmp(out, ref, sizeof(float) * (size_t)Lq * dh) == 0);
 
     /* Half the head dimension: the output must stay close to dense relative
      * to the magnitude of the dense output itself. */
@@ -494,7 +612,8 @@ static void test_throughput(void)
     }
     const double reduced_time = now_seconds() - started;
 
-    printf("\n%d x %d GEMV on this host:\n", rows, d);
+    printf("\n%d x %d GEMV on this host (timing diagnostic only;\n", rows, d);
+    printf("dense vectorisation depends on the compiler flags):\n");
     printf("  dense        %.2f ms\n", dense_time / iterations * 1e3);
     printf("  rho_d = 0.5  %.2f ms (%.2fx, selection included)\n",
            reduced_time / iterations * 1e3, dense_time / reduced_time);
@@ -511,6 +630,7 @@ int main(void)
     test_selection();
     test_feature_scores();
     test_dense_equivalence();
+    test_nan_activation_rejected();
     test_error_bound_and_random_baseline();
     test_minimax_optimality();
     test_attention();

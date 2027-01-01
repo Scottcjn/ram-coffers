@@ -51,12 +51,20 @@ activation-aware-vs-random-selection comparison.
 ## 2. Why it belongs in RAM Coffers
 
 A retention ratio on the contraction axis is a retention ratio on **rows of the
-weight matrix**: `X[:, I] W[I, :]` reads only `|I|` rows of `W`. With weights
-mmap'd into NUMA coffers, that is the difference between streaming a whole bank
-and streaming `ρ` of it — so the arithmetic saving arrives as a **bandwidth and
+weight matrix** when that axis is the row axis, as in `X[:, I] W[I, :]`: the
+product reads only `|I|` rows of `W`. With weights mmap'd into NUMA coffers in
+that layout, the arithmetic saving can also arrive as a **bandwidth and
 page-residency saving**, which is the axis a POWER8 node is actually short of.
 `rmm_prefetch_rows()` issues `dcbt` (POWER) or `__builtin_prefetch` for exactly
-the retained rows, so at `ρ = 0.5` half the bank never enters cache.
+those retained rows.
+
+The decode-step `rmm_project_gemv()` is the important exception. Its weights are
+row-major `rows × d`, so reducing the contraction axis drops **columns inside
+every row**, not whole rows. Scattered retained columns can still touch every
+cache line of every row; on that path RMM is an arithmetic reduction, not a
+bandwidth or page-residency reduction. A memory saving there requires a layout
+in which retained slices are contiguous, plus a measurement against a dense
+kernel using the same layout and vectorisation.
 
 Relation to the existing collapse headers: `ggml-topk-collapse-vsx.h` prunes
 attention *scores* after `QKᵀ` has already been paid for. RMM shrinks the
@@ -114,7 +122,11 @@ int   rmm_select_topk   (const float *scores, int d, int k,
 everything above it and as many ties as the budget allows. The ascending sweep
 is what makes selection reproducible — ties break to the **lowest index**, not
 to quickselect's pivot order — and it leaves `idx` sorted, so the gathers in the
-inner loops move forwards through memory.
+inner loops move forwards through memory. A NaN score has no order relation, so
+reduced selection is undefined: with `0 < k < d` the function writes nothing and
+returns `0`, and the public callers report `-2` rather than reading stale
+workspace indices. Dense selection (`k >= d`) does not depend on score ordering
+and remains exact.
 
 ### Reduced products
 
@@ -142,7 +154,9 @@ int rmm_project_gemv(const float *x, int d, const float *W, int rows,
 One call covers Q/K/V projections, the attention output projection, and an FFN's
 gate/up/down matrices. `rmm_project_gemv()` is the decode-step form for weights
 stored row-major as `rows × d` — the layout the coffer headers mmap. Both return
-the retained count `k`, or `-1` if the workspace is too small.
+the retained count `k`, `-1` if the workspace is too small, or `-2` if reduced
+selection is undefined because an activation score is NaN. On error the output
+is not written.
 
 ### Attention (paper §3.3)
 
@@ -170,6 +184,9 @@ reduce `PV` over the token axis using `a_t = ‖P[:, t]‖₂`.
   `max_probs` at init, because `a_t` is taken over the whole query block and
   cannot be formed while streaming `P` row by row. Without it the call returns
   `-1`.
+- The return is the feature-axis retention count `k`, `-1` for an undersized
+  workspace, or `-2` when feature/token selection is undefined because of a
+  NaN score. On error the output is not written.
 
 ### Dense references and statistics
 
@@ -214,10 +231,11 @@ removing the call.
 ## 5. Portability
 
 - **Scalar C11** everywhere; this is the path CI exercises on x86-64.
-- **VSX/AltiVec** fast path under `#if defined(__VSX__)`, using `vec_xl` /
-  `vec_xst` / `vec_madd` via `power8-compat.h`. Plain AltiVec `vec_ld` is
-  deliberately not used: these loops load at arbitrary float offsets, which
-  `vec_ld` would silently truncate to a 16-byte boundary.
+- **VSX/AltiVec** fast paths under `#if defined(__VSX__)` for feature scoring
+  and the rank-one-update GEMM inner loop, using `vec_xl` / `vec_xst` /
+  `vec_madd` via `power8-compat.h`. There is currently **no VSX GEMV kernel**.
+  Plain AltiVec `vec_ld` is deliberately not used: these loops load at arbitrary
+  float offsets, which `vec_ld` would silently truncate to a 16-byte boundary.
 - `dcbt` prefetch on `__powerpc__` / `__powerpc64__`, `__builtin_prefetch`
   elsewhere.
 
@@ -230,21 +248,25 @@ make clean
 ```
 
 The test suite covers: retention arithmetic, TopK correctness and determinism
-(including tie resolution), column-norm scoring, bit-exact dense equivalence at
-`ρ = 1` (GEMV and attention), the Proposition 1 bound, activation-aware vs
-random selection at equal budget, the minimax claim, attention accuracy at
-`ρ_d = 0.5`, token reduction and its MAC accounting, workspace refusal on
-undersized buffers, and a dense-vs-reduced GEMV benchmark.
+(including tie resolution), NaN rejection without stale workspace indices,
+column-norm scoring, bit-exact dense equivalence at `ρ = 1` (GEMV and
+attention), the Proposition 1 bound, activation-aware vs random selection at
+equal budget, the minimax claim, attention accuracy at `ρ_d = 0.5`, token
+reduction and its MAC accounting, workspace refusal on undersized buffers, and a
+dense-vs-reduced GEMV timing diagnostic.
 
-Reference results, 4096×4096 GEMV, `ρ_d = 0.5`, selection included in the timing:
+Reference result, 4096×4096 GEMV, `ρ_d = 0.5`, selection included in the timing:
 
-| Host | Dense | Reduced | Speed-up |
+| Host | Dense | Reduced | Dense/reduced time ratio |
 |---|---|---|---|
-| x86-64 (scalar path) | 21.87 ms | 12.53 ms | 1.75× |
-| POWER8 VSX path (qemu-ppc64le, syntax/behaviour check only) | 2463.51 ms | 870.39 ms | 2.83× |
+| x86-64, **scalar-only comparison** | 21.87 ms | 12.53 ms | 1.75× |
 
-The POWER8 row is emulated, so treat the ratio — not the absolute times — as the
-signal; it needs re-measuring on real POWER8 hardware.
+That row is a scalar-vs-scalar diagnostic from the default `-O2` build, not
+evidence of speed-up over a vectorised dense GEMV. With aggressive native
+optimisation the dense reduction can vectorise while the reduced GEMV's gathered
+column accesses remain scalar, so a vectorised dense kernel can be faster despite
+doing more MACs. No POWER8 GEMV timing is published here: the GEMV has no VSX
+kernel, and an emulated qemu timing is not meaningful performance evidence.
 
 ## 7. Citation
 

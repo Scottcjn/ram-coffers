@@ -24,11 +24,15 @@
  * WHY IT BELONGS HERE
  * -------------------
  * A retention ratio on the contraction axis is a retention ratio on *rows of
- * the weight matrix*: X[:, I] W[I, :] touches only |I| rows of W. On POWER8
- * with weights living in mmap'd NUMA coffers, that is the difference between
- * streaming a whole bank and streaming rho of it, so the FLOP saving shows up
- * as a bandwidth and page-residency saving too - the axis this project is
- * actually short of. rmm_prefetch_rows() warms just the retained rows.
+ * the weight matrix* in the GEMM form X[:, I] W[I, :]: that product touches
+ * only |I| rows of W. On POWER8 with weights living in mmap'd NUMA coffers,
+ * the FLOP saving can then show up as a bandwidth and page-residency saving
+ * too. The argument is layout-dependent, though: it does not apply to the
+ * row-major rows x d weights used by rmm_project_gemv(), where the retained
+ * slices are scattered columns inside every row and may still touch every
+ * cache line. There RMM is an arithmetic reduction unless the weight storage
+ * is reorganised. rmm_prefetch_rows() warms just retained rows of row-sliced
+ * operands.
  *
  * Relation to the collapse headers: ggml-topk-collapse-vsx.h prunes attention
  * *scores* after QK^T is already paid for. RMM instead shrinks the products
@@ -176,6 +180,16 @@ static inline void rmm_feature_scores(const float *A, int n, int d, int lda,
     }
 }
 
+/* Bit-level NaN test. -ffast-math is allowed to optimise isnan() away because
+ * it promises NaNs do not occur; the bits are still what the hardware produced,
+ * and this guard is precisely for inputs violating that promise. */
+static inline int rmm_float_is_nan(float x) {
+    uint32_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    return (bits & 0x7f800000u) == 0x7f800000u &&
+           (bits & 0x007fffffu) != 0;
+}
+
 /*===========================================================================
  * Deterministic TopK selection
  *
@@ -225,7 +239,10 @@ static inline float rmm_kth_largest(const float *scores, int d, int k,
     return scratch[lo];
 }
 
-/* Returns the number of indices written to idx (always k for 0 < k <= d). */
+/* Returns the number of indices written to idx. This is k for 0 < k <= d
+ * when the scores are finite; NaN scores compare neither above nor equal to
+ * the threshold, so fewer than k indices can be written and callers must
+ * treat that mismatch as an error rather than reading stale idx entries. */
 static inline int rmm_select_topk(const float *scores, int d, int k,
                                   int32_t *idx, float *scratch) {
     if (k >= d) {
@@ -234,6 +251,13 @@ static inline int rmm_select_topk(const float *scores, int d, int k,
         return d;
     }
     if (k <= 0) return 0;
+
+    /* NaN has no order relation, so a reduced TopK is undefined when any
+     * score is NaN. Dense selection (k >= d above) does not depend on score
+     * ordering and remains bit-exact; reducing does not. */
+    for (int j = 0; j < d; j++) {
+        if (rmm_float_is_nan(scores[j])) return 0;
+    }
 
     const float threshold = rmm_kth_largest(scores, d, k, scratch);
 
@@ -262,10 +286,11 @@ static inline int rmm_select_topk(const float *scores, int d, int k,
  * Reduced products
  *===========================================================================*/
 
-/* Warm the retained rows of a weight matrix. On POWER8 this is the dcbt the
- * rest of the project uses; elsewhere it is the compiler's prefetch builtin.
- * Only the rows RMM will actually read are touched, which is the point: at
- * rho = 0.5 half the bank never enters cache. */
+/* Warm the retained rows of a row-sliced weight matrix. On POWER8 this is
+ * the dcbt the rest of the project uses; elsewhere it is the compiler's
+ * prefetch builtin. Only the rows RMM will actually read are touched. This
+ * row-bandwidth argument does not extend to rmm_project_gemv(), whose
+ * row-major layout reduces columns inside every row rather than whole rows. */
 static inline void rmm_prefetch_rows(const float *B, int ldb,
                                      const int32_t *idx, int k) {
     for (int t = 0; t < k; t++) {
@@ -440,6 +465,10 @@ static inline void rmm_workspace_free(rmm_workspace_t *ws) {
  * Y = X[:, I] W[I, :] with I chosen from ||X[:, j]||_2. The same call covers
  * Q/K/V projections, the attention output projection, and the gate/up/down
  * matrices of an FFN - anything of the form activations x weights.
+ *
+ * Public callers return the retained count k, -1 for an undersized workspace,
+ * or -2 when reduced selection is undefined because an activation score is
+ * NaN. On error the output is not written.
  *===========================================================================*/
 
 static inline int rmm_project(const float *X, int L, int d, const float *W,
@@ -449,7 +478,9 @@ static inline int rmm_project(const float *X, int L, int d, const float *W,
 
     const int k = rmm_keep_count(d, cfg->rho_d, cfg->min_keep);
     rmm_feature_scores(X, L, d, d, ws->scores);
-    rmm_select_topk(ws->scores, d, k, ws->idx, ws->scratch);
+    const int selected = rmm_select_topk(ws->scores, d, k, ws->idx,
+                                         ws->scratch);
+    if (selected != k) return -2;
     rmm_prefetch_rows(W, dout, ws->idx, k);
     rmm_gemm_reduced(X, W, Y, L, d, dout, d, dout, dout, ws->idx, k);
     return k;
@@ -457,7 +488,10 @@ static inline int rmm_project(const float *X, int L, int d, const float *W,
 
 /* Decode-step form of rmm_project() for a weight matrix stored row-major as
  * rows x d (the layout the coffer headers mmap), i.e. y = W x reduced over
- * the shared axis of a single activation vector. */
+ * the shared axis of a single activation vector. Because the reduced axis is
+ * columns of W in this layout, the GEMV still gathers inside every row; it
+ * reduces arithmetic, not necessarily memory traffic. Returns k, -1 or -2 as
+ * documented for rmm_project(). */
 static inline int rmm_project_gemv(const float *x, int d, const float *W,
                                    int rows, float *y,
                                    const rmm_config_t *cfg,
@@ -466,7 +500,9 @@ static inline int rmm_project_gemv(const float *x, int d, const float *W,
 
     const int k = rmm_keep_count(d, cfg->rho_d, cfg->min_keep);
     rmm_feature_scores(x, 1, d, d, ws->scores);
-    rmm_select_topk(ws->scores, d, k, ws->idx, ws->scratch);
+    const int selected = rmm_select_topk(ws->scores, d, k, ws->idx,
+                                         ws->scratch);
+    if (selected != k) return -2;
     rmm_gemv_reduced(W, x, y, rows, d, d, ws->idx, k);
     return k;
 }
@@ -486,6 +522,10 @@ static inline int rmm_project_gemv(const float *x, int d, const float *W,
  * renormalising, exactly as the paper defines PV -> P[:, T] V[T, :]; the rows
  * of the output are therefore slightly shrunk, which is part of the
  * approximation being measured rather than a bug to patch out.
+ *
+ * Returns the feature-axis retention count k, -1 for an undersized workspace,
+ * or -2 when either reduced selection is undefined because of a NaN score. On
+ * error the output is not written.
  *===========================================================================*/
 
 static inline int rmm_attention(float *out, const float *Q, const float *K,
@@ -506,7 +546,9 @@ static inline int rmm_attention(float *out, const float *Q, const float *K,
      * this head (Q is the observed operand for the whole block). */
     const int k = rmm_keep_count(dh, cfg->rho_d, cfg->min_keep);
     rmm_feature_scores(Q, Lq, dh, dh, ws->scores);
-    rmm_select_topk(ws->scores, dh, k, ws->idx, ws->scratch);
+    const int selected = rmm_select_topk(ws->scores, dh, k, ws->idx,
+                                         ws->scratch);
+    if (selected != k) return -2;
 
     /* With token reduction the whole of P is materialised; without it, one
      * row at a time is enough and tok_scores doubles as that row. */
@@ -559,7 +601,9 @@ static inline int rmm_attention(float *out, const float *Q, const float *K,
     /* Token selection over the whole query block: a_t = ||P[:, t]||_2. */
     const int kt = rmm_keep_count(Lk, cfg->rho_t, cfg->min_keep);
     rmm_feature_scores(P, Lq, Lk, Lk, ws->tok_scores);
-    rmm_select_topk(ws->tok_scores, Lk, kt, ws->tok_idx, ws->tok_scratch);
+    const int selected_tokens = rmm_select_topk(ws->tok_scores, Lk, kt,
+                                                ws->tok_idx, ws->tok_scratch);
+    if (selected_tokens != kt) return -2;
     rmm_prefetch_rows(V, dh, ws->tok_idx, kt);
     rmm_gemm_reduced(P, V, out, Lq, Lk, dh, Lk, dh, dh, ws->tok_idx, kt);
     return k;
