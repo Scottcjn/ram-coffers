@@ -193,8 +193,13 @@ static void test_dense_equivalence(void)
     cfg.rho_d = 1.0f;
     rmm_gemv_dense(W, x, ref, rows, d, d);
     rmm_project_gemv(x, d, W, rows, y, &cfg, &ws);
+#ifdef __FAST_MATH__
+    check("rho = 1 stays close to dense GEMV under fast-math",
+          frobenius_diff(y, ref, (size_t)rows) < 1e-4);
+#else
     check("rho = 1 reproduces the dense GEMV bit-for-bit",
           memcmp(y, ref, sizeof(float) * (size_t)rows) == 0);
+#endif
 
     rmm_workspace_free(&ws);
     free(W);
@@ -515,8 +520,13 @@ static void test_attention(void)
     cfg.rho_t = 1.0f;
     check("attention at rho = 1 is accepted",
           rmm_attention(out, Q, K, V, Lq, Lk, dh, 1, &cfg, &ws) == dh);
+#ifdef __FAST_MATH__
+    check("attention at rho = 1 stays close under fast-math",
+          frobenius_diff(out, ref, (size_t)Lq * dh) < 1e-4);
+#else
     check("attention at rho = 1 reproduces dense attention bit-for-bit",
           memcmp(out, ref, sizeof(float) * (size_t)Lq * dh) == 0);
+#endif
 
     /* Half the head dimension: the output must stay close to dense relative
      * to the magnitude of the dense output itself. */

@@ -107,7 +107,8 @@ static inline rmm_config_t rmm_config_default(void) {
 }
 
 /* ceil(rho * d), clamped to [min(min_keep, d), d]. rho >= 1 gives d, so
- * rho = 1 degenerates to the dense product - see rmm_gemv_reduced(). */
+ * rho = 1 degenerates to the dense product in a strict-IEEE build - see
+ * rmm_gemv_reduced(). */
 static inline int rmm_keep_count(int d, float rho, int min_keep) {
     if (d <= 0) return 0;
     if (!(rho > 0.0f)) return (min_keep < d) ? min_keep : d;
@@ -307,9 +308,9 @@ static inline void rmm_prefetch_rows(const float *B, int ldb,
  * y = W[:, I] x[I], W row-major rows x d with row stride ldw.
  *
  * This is the projection/FFN case with n = 1 (decode). Summation follows I
- * ascending, so at rho = 1 (I = 0..d-1) the result is bit-identical to the
- * dense kernel rather than merely close - reduction must not perturb exact
- * mode when it is switched off.
+ * ascending, so at rho = 1 (I = 0..d-1) the strict-IEEE result is
+ * bit-identical to the dense kernel rather than merely close - reduction must
+ * not perturb exact mode when it is switched off.
  */
 static inline void rmm_gemv_reduced(const float *W, const float *x, float *y,
                                     int rows, int d, int ldw,

@@ -294,8 +294,9 @@ make         # scalar path + self-tests/timing diagnostic
 make power8  # VSX-capable paths (-mcpu=power8 -maltivec -mvsx)
 ```
 
-`ρ = 1` is bit-identical to the dense kernel. See [`docs/RMM.md`](docs/RMM.md)
-for the API, the error bound, and the attention/GQA rules.
+`ρ = 1` is bit-identical to the dense kernel in a strict-IEEE build. See
+[`docs/RMM.md`](docs/RMM.md) for the API, the error bound, and the
+attention/GQA rules.
 
 ## Ninth-Generation Console Cluster (NEW — August 2026)
 

@@ -37,7 +37,7 @@ Properties that matter for this project:
 | Deterministic given `A` | same input ⇒ same `I`, so runs are reproducible and attestable |
 | Input-adaptive | `I` moves freely between inputs, layers, heads and decode steps |
 | Minimax optimal (paper, App. E.1) | dropping `j` costs `‖A[:,j]‖₂·‖B[j,:]‖₂`; keeping the largest column norms minimises worst-case Frobenius error over every `B` consistent with the budget |
-| `ρ = 1` is the identity | exact mode is bit-identical to the dense kernel |
+| `ρ = 1` is the identity | exact mode is bit-identical to the dense kernel in a strict-IEEE build (`-ffast-math` licenses reordering and voids bit identity) |
 
 **Proposition 1 (error bound).** With `D` the discarded index set,
 
@@ -226,7 +226,10 @@ rmm_workspace_free(&ws);
 ```
 
 Set `cfg.rho_d = cfg.rho_t = 1.0f` to fall back to exact dense behaviour without
-removing the call.
+removing the call. Bit identity is a strict-IEEE property: `-ffast-math` or an
+equivalent flag permits the compiler to reorder reductions, so exact mode still
+computes the same mathematical product but is no longer guaranteed to be
+bit-identical to a differently structured dense kernel.
 
 ## 5. Portability
 
