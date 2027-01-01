@@ -8,8 +8,8 @@ claim.
 DeepSeek V4 Pro is **802 GiB** — 1,599 B parameters (1,573 B excluding the MTP
 head), but MXFP4 experts and FP8 everywhere else come to 0.54 bytes each. The
 largest console in this family has 16 GB of RAM, of which about 13 GB is
-reachable, so the model needs ~62 consoles just to be *stored* and 73 once each
-shelf host also has to hold its layers' hot blocks and cache.
+reachable, so the model needs ~62 consoles just to be *stored* and **83** once
+each shelf host also has to hold its layers' hot blocks and cache in RAM.
 
 What makes this tractable rather than absurd is that MoE decode touches almost
 none of it:
@@ -27,8 +27,15 @@ none of it:
 with an address, and that is precisely what a stack of consoles is good for.
 
 V4 Flash is the same architecture at a fifth of the scale — 148 GiB, 43 layers,
-256 experts — and its floor is **20 PS5s**, which is the first point in this
-family where the fleet is a shelf rather than a rack.
+256 experts. Its RAM-only **first fit** is **20 PS5s**, which is the first point
+in this family where the fleet is a shelf rather than a rack. The current
+placement pass is not monotone, though: 21 PS5s is rejected, and 22 is
+the **stable floor** (the first size after which every fleet through 120 is
+accepted). V3 has the same wrinkle one shelf-size up: 62 and 63 fit, 64 does
+not, and 65 is the stable floor. A larger fleet failing after a smaller one fit
+is a planner artifact, not extra physical memory demand. Throughout this
+document, "floor" means an all-PS5 fleet at 8k context with `--no-ssd`; where
+the two differ, both first-fit and stable figures are given.
 
 ## The four decisions
 
@@ -158,9 +165,10 @@ just rescaling.
   planner sizes their hot and cold sides by the draft config, not the
   backbone's 384/top-6.
 
-The floor drops from 83 PS5s (V4 Pro, RAM-only) to **43** — the ~183 GiB of
-Engram rows shard across fleet RAM when no drives are allowed — and to **24**
-with the SSD tier on, one more than V4 Pro's 23.
+The RAM-only floor drops from 83 PS5s (V4 Pro, first fit and stable alike) to
+**43 / 43** — the ~183 GiB of Engram rows shard across fleet RAM when no drives
+are allowed — and to **24 / 24** with the SSD tier on, one more than V4 Pro's
+23.
 
 ## Why the planner warns instead of refusing
 
@@ -184,7 +192,7 @@ context).
 ## Status of every number here
 
 **Measured on the x86-64 build host** (not a console): CPU kernel 67 GFLOP/s /
-134 GB/s effective; SPIR-V compiles and passes `spirv-val`; 232 Python tests
+134 GB/s effective; SPIR-V compiles and passes `spirv-val`; 254 Python tests
 pass.
 
 **Estimated**: all console throughput. Datasheet bandwidth, derated, plus hop

@@ -5,7 +5,8 @@ import unittest
 
 from gen9_cluster.hardware import GB, ConsoleUnit, Downbin, Runtime
 from gen9_cluster.inventory import deployment_config
-from gen9_cluster.model import (DEEPSEEK_TINY, DEEPSEEK_V4_1_FLASH,
+from gen9_cluster.model import (DEEPSEEK_TINY, DEEPSEEK_V3,
+                                DEEPSEEK_V4_1_FLASH, DEEPSEEK_V4_FLASH,
                                 DEEPSEEK_V4_PRO)
 from gen9_cluster.planner import (DEFAULT_HOP_SECONDS, PlanningError,
                                   _estimate_decode, describe_plan, plan_split)
@@ -46,6 +47,54 @@ class TestFeasibility(unittest.TestCase):
     def test_without_ssd_a_tight_fleet_is_rejected(self):
         with self.assertRaises(PlanningError):
             plan_split(DEEPSEEK_V4_PRO, ps5_fleet(70), allow_ssd_tier=False)
+
+    def test_the_documented_ps5_floors_and_placement_wrinkles(self):
+        """Pin the floor table: first fit is the smallest exact fleet the
+        planner accepts, while the stable floor is where the current
+        non-monotone placement stops rejecting larger fleets. The
+        rejections at 21 (V4 Flash) and 64 (V3) are therefore intentional in
+        this test — they document planner behaviour, not extra physical need."""
+        cases = [
+            (DEEPSEEK_V3, False, [(61, False), (62, True), (64, False),
+                                  (65, True)]),
+            (DEEPSEEK_V4_PRO, False, [(82, False), (83, True)]),
+            (DEEPSEEK_V4_FLASH, False, [(19, False), (20, True),
+                                        (21, False), (22, True)]),
+            (DEEPSEEK_V4_1_FLASH, False, [(42, False), (43, True)]),
+            (DEEPSEEK_V4_1_FLASH, True, [(23, False), (24, True)]),
+        ]
+        for profile, allow_ssd, expectations in cases:
+            for count, should_fit in expectations:
+                with self.subTest(model=profile.name, ps5=count,
+                                  allow_ssd=allow_ssd):
+                    if should_fit:
+                        plan_split(profile, ps5_fleet(count),
+                                   context_tokens=8192, shelf_size=22,
+                                   allow_ssd_tier=allow_ssd)
+                    else:
+                        with self.assertRaises(PlanningError):
+                            plan_split(profile, ps5_fleet(count),
+                                       context_tokens=8192, shelf_size=22,
+                                       allow_ssd_tier=allow_ssd)
+
+        # "Stable" in the floor table means stable through 120 PS5s, not a
+        # proof about every larger fleet. Pin the whole documented range; the
+        # point is that a future planner change cannot silently move the
+        # numbers the README quotes.
+        stable_cases = [
+            (DEEPSEEK_V3, False, 65, 120),
+            (DEEPSEEK_V4_PRO, False, 83, 120),
+            (DEEPSEEK_V4_FLASH, False, 22, 120),
+            (DEEPSEEK_V4_1_FLASH, False, 43, 120),
+            (DEEPSEEK_V4_1_FLASH, True, 24, 120),
+        ]
+        for profile, allow_ssd, first, last in stable_cases:
+            for count in range(first, last + 1):
+                with self.subTest(model=profile.name, ps5=count,
+                                  allow_ssd=allow_ssd, stable=True):
+                    plan_split(profile, ps5_fleet(count),
+                               context_tokens=8192, shelf_size=22,
+                               allow_ssd_tier=allow_ssd)
 
 
 class TestShelves(unittest.TestCase):

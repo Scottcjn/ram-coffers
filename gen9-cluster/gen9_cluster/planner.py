@@ -347,7 +347,7 @@ def plan_split(profile: ModelProfile, fleet: Sequence[ConsoleUnit], *,
     if ssd_bytes:
         warnings.append(
             f"{ssd_bytes / GB:.1f} GiB of weights live on NVMe — routed "
-            f"experts streamed on a routing hit, Engram tables and any spilled "
+            f"experts streamed on a routing hit, and any spilled "
             f"io pieces read on demand; where that happens the block is bound "
             f"by SSD reads, not by memory bandwidth")
     return SplitPlan(

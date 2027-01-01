@@ -45,19 +45,30 @@ Three properties make the fleet work anyway:
 
 The result is a plan, not a benchmark: **~11.1 tok/s estimated** for V4 Pro at
 8k context on 170 consoles (100 PS5 + 40 Series X + 30 BC-250), and an **83-PS5
-floor** to hold it RAM-only. V4 Flash is a fifth of the size and fits on **22**.
+RAM-only floor**. V4 Flash is a fifth of the size: it first fits on **20** PS5s,
+though the current placement pass rejects 21 and is stable again from **22**.
 Those figures are arithmetic over memory bandwidth, network hops, and NVMe
 reads. Nothing in this repository has run on a console yet.
 
 ## The profiles
 
-| profile | params | activated | on disk | PS5s to hold it |
+| profile | params | activated | on disk | PS5s to hold it, first/stable |
 |---|---|---|---|---|
-| `deepseek-v4-pro` | 1599 B | 49 B | 802 GiB | 83 |
-| `deepseek-v4-flash` | 291 B | 13 B | 148 GiB | 22 |
-| `deepseek-v4.1-flash` | 566 B + 197 B aux | 16 B (8 B prefill) | 468 GiB | 43 |
-| `deepseek-v3` | 683 B | 37 B | 638 GiB | 58 |
+| `deepseek-v4-pro` | 1599 B | 49 B | 802 GiB | 83 / 83 |
+| `deepseek-v4-flash` | 291 B | 13 B | 148 GiB | 20 / 22 |
+| `deepseek-v4.1-flash` | 566 B + 197 B aux | 16 B (8 B prefill) | 468 GiB | 43 / 43 |
+| `deepseek-v3` | 683 B | 37 B | 638 GiB | 62 / 65 |
 | `deepseek-tiny` | — | — | 0.5 GiB | 1 (CI only) |
+
+The floor column is for an all-PS5 fleet at 8k context with the default shelf
+size, using `--no-ssd` so nothing spills onto a drive. **First fit** is the
+smallest exact fleet size the planner accepts; **stable** is the first size
+after which every fleet through 120 accepts it too. They differ because the
+current placement pass is not monotone: V3 fits at 62 and 63, fails at
+64, then fits again from 65, while V4 Flash fits at 20, fails at 21, and fits
+again from 22. A larger fleet failing after a smaller one fit is a planner
+artifact, not extra physical memory demand. The regression test
+`test_the_documented_ps5_floors_and_placement_wrinkles` pins these boundaries.
 
 All three V4-family profiles are the published configurations, not
 extrapolations, and the tests check them against the published parameter
@@ -226,7 +237,7 @@ rather than one per expert. See [docs/G9XC.md](docs/G9XC.md).
 
 **Measured** (on this x86-64 build host, not a console): the CPU kernel at
 67 GFLOP/s and 134 GB/s effective; the SPIR-V shader compiles and passes
-`spirv-val`; 159 Python tests pass, including the protocol, transport, dispatch
+`spirv-val`; 254 Python tests pass, including the protocol, transport, dispatch
 and coordinator paths over real loopback sockets.
 
 **Estimated**: every throughput figure for a console. They come from datasheet
@@ -259,7 +270,7 @@ See [docs/GEN9_SPLITTING.md](docs/GEN9_SPLITTING.md) for the arithmetic and
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -t .   # 232 tests
+python3 -m unittest discover -s tests -t .   # 254 tests
 cd kernels && make && make test              # CPU kernel + FP8 conformance
 make vulkan                                  # needs glslang-tools
 make hip                                     # needs hipcc; skipped otherwise
